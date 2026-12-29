@@ -1,0 +1,16 @@
+import { readFile,access } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
+const dir=new URL('../dist/',import.meta.url);
+for(const name of ['_worker.js','index.html','offline.html','app.js','core.js','db.js','sync-policy.js','device-client.js','style.css','manifest.webmanifest','sw.js','apple-touch-icon.png'])await access(new URL(name,dir));
+const source=await readFile(new URL('_worker.js',dir),'utf8');
+const {default:worker}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+assert.equal(typeof worker.fetch,'function');
+assert.equal((await worker.fetch(new Request('https://unconfigured.pages.dev/'),{})).status,503);
+const publicResponse=await worker.fetch(new Request('https://example.pages.dev/'),{PUBLIC_CALCULATOR:'true',ASSETS:{fetch:async()=>new Response('calculator')}});
+assert.equal(publicResponse.status,200);
+assert.equal((await worker.fetch(new Request('https://example.pages.dev/api/archive'),{PUBLIC_CALCULATOR:'true'})).status,401);
+const shell=await readFile(new URL('index.html',dir),'utf8');assert.ok(shell.includes('Color Ledger'));
+assert.equal(JSON.parse(await readFile(new URL('_routes.json',dir),'utf8')).include[0],'/*');
+assert.ok((await readFile(new URL('sw.js',dir),'utf8')).includes("'/device-client.js'"));
+console.log('Validated Pages bundle: public calculator, protected archive, signed upload integration, and complete offline assets.');

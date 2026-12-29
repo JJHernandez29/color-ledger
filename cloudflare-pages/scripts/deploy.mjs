@@ -1,0 +1,11 @@
+import { existsSync,readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+if(!existsSync('wrangler.json'))throw new Error('Create wrangler.json from the example using the actual Cloudflare database ID and Access configuration first.');
+const config=JSON.parse(readFileSync('wrangler.json','utf8'));
+if(!config.name || config.name.includes('SET_'))throw new Error('Set the Pages project name in wrangler.json.');
+if(config.d1_databases?.some(d=>!d.database_id||d.database_id.includes('SET_')))throw new Error('Cloudflare database configuration is incomplete.');
+const setupOnly=process.argv.includes('--setup-only');
+if(!setupOnly&&config.vars?.PUBLIC_CALCULATOR!=='true'&&(!config.vars?.CF_ACCESS_TEAM||!config.vars?.CF_ACCESS_AUD||JSON.stringify(config).includes('SET_')))throw new Error('Cloudflare Access configuration is incomplete. Use --setup-only only to publish the fail-closed setup response.');
+if(setupOnly)console.log('Setup-only deployment: calculator access remains closed until Cloudflare Access is configured.');
+const result=spawnSync(process.execPath,['node_modules/wrangler/bin/wrangler.js','pages','deploy','dist','--project-name',config.name,'--branch','main'],{stdio:'inherit',windowsHide:true});
+process.exit(result.status??1);

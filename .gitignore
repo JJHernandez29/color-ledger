@@ -1,0 +1,38 @@
+# Dependencies and generated output
+node_modules/
+dist/
+build/
+.wrangler/
+.sites-runtime/
+.openai/
+__pycache__/
+*.py[cod]
+.venv/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+
+# Deployment settings, credentials and archives
+.env
+.env.*
+.dev.vars*
+wrangler.json
+*.dpapi
+*.secret
+*.pem
+*.key
+*.sqlite*
+*.db
+*.log
+*.csv
+*.zip
+*.tar.gz
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local configuration and generated files
+!.env.example
+!.env.sample
+*.pfx
