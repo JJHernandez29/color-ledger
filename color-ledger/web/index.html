@@ -11,9 +11,14 @@
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <header class="topbar"><a href="#mix" class="brand" aria-label="Color Ledger home"><span class="brand-mark">cl<span>✦</span></span><span>COLOR LEDGER<small>YOUR SALON, IN BALANCE</small></span></a><span id="offline-status" class="status">Setting up offline…</span></header>
+  <header class="topbar"><a href="#mix" class="brand" aria-label="Color Ledger home"><span class="brand-mark" aria-hidden="true"></span>Color Ledger</a><span id="offline-status" class="status">Setting up offline…</span></header>
   <main id="app"><div class="empty">Opening your ledger…</div></main>
-  <nav class="bottom-nav" aria-label="Main navigation"><a href="#mix" data-tab="mix"><span aria-hidden="true">◒</span> Calculator</a><a href="#products" data-tab="products"><span aria-hidden="true">▤</span> Products</a><a href="#history" data-tab="history"><span aria-hidden="true">◷</span> History</a><a href="#settings" data-tab="settings"><span aria-hidden="true">⚙</span> Settings</a></nav>
+  <nav class="bottom-nav" aria-label="Main navigation">
+    <a href="#mix" data-tab="mix"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 2h14v20H5zM8 6h8M9 11h.2M15 11h.2M9 15h.2M15 15h.2M9 18h.2M15 18h.2"/></svg>Calculator</a>
+    <a href="#products" data-tab="products"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h8v12H3zM5 9V5h4v4M15 21h6V10l-1-3h-4l-1 3zM17 7V3h2v4M3 14h8M15 14h6"/></svg>Products</a>
+    <a href="#history" data-tab="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.3 7M3 5v6h6M12 7v5l3 2"/></svg>History</a>
+    <a href="#settings" data-tab="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h4m5 0h9M3 12h10m5 0h3M3 18h4m5 0h9M7 6a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M13 12a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M7 18a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"/></svg>Settings</a>
+  </nav>
   <div id="toast" role="status" aria-live="polite"></div>
   <dialog id="product-dialog" aria-labelledby="product-title"></dialog>
   <dialog id="confirm-dialog" aria-labelledby="confirm-title"></dialog>

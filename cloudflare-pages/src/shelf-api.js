@@ -45,12 +45,14 @@ export async function shelfAPI(request,env){
     const write=c.base===0?
       env.DB.prepare('INSERT INTO shared_products(shelf_hash,id,data,revision,deleted) SELECT ?,?,?,revision,? FROM shared_shelves WHERE token_hash=? ON CONFLICT(shelf_hash,id) DO NOTHING').bind(hash,c.id,content,deleted,hash):
       env.DB.prepare('UPDATE shared_products SET data=?,deleted=?,revision=(SELECT revision FROM shared_shelves WHERE token_hash=?) WHERE shelf_hash=? AND id=? AND revision=?').bind(content,deleted,hash,hash,c.id,c.base);
-    const batch=await env.DB.batch([env.DB.prepare('UPDATE shared_shelves SET revision=revision+1 WHERE token_hash=?').bind(hash),write]);
+    await env.DB.batch([env.DB.prepare('UPDATE shared_shelves SET revision=revision+1 WHERE token_hash=?').bind(hash),write]);
     const current=await env.DB.prepare('SELECT id,data,revision,deleted FROM shared_products WHERE shelf_hash=? AND id=?').bind(hash,c.id).first();
     const item=current?{id:current.id,product:current.deleted?null:JSON.parse(current.data),revision:current.revision}:{id:c.id,product:null,revision:0};
     // An identical retry is acknowledged even when its original revision has advanced.
     const same=JSON.stringify(item.product)===JSON.stringify(c.product);
-    results.push({...item,op:c.op,conflict:!batch[1].meta?.changes&&!same});
+    // Another device can commit between our batch and the read. Never acknowledge
+    // its newer revision as our own edit, even when the first write succeeded.
+    results.push({...item,op:c.op,conflict:!same});
   }
   return answer({results});
 }

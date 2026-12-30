@@ -2,6 +2,16 @@
   "name": "SET_YOUR_PAGES_PROJECT",
   "pages_build_output_dir": "./dist",
   "compatibility_date": "2026-11-05",
-  "d1_databases": [{"binding":"DB","database_name":"color-ledger-reports","database_id":"SET_FROM_CLOUDFLARE_CREATE_RESPONSE"}],
-  "vars": {"CF_ACCESS_TEAM":"SET_YOUR_ACCESS_TEAM","CF_ACCESS_AUD":"SET_YOUR_ACCESS_APPLICATION_AUDIENCE"}
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "SET_YOUR_D1_DATABASE_NAME",
+      "database_id": "SET_FROM_CLOUDFLARE_CREATE_RESPONSE"
+    }
+  ],
+  "vars": {
+    "CF_ACCESS_TEAM": "SET_YOUR_ACCESS_TEAM",
+    "CF_ACCESS_AUD": "SET_YOUR_ACCESS_APPLICATION_AUDIENCE",
+    "PUBLIC_CALCULATOR": "false"
+  }
 }

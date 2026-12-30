@@ -10,7 +10,9 @@ Only product details travel with shelf edits, including price, package size, uni
 
 ## Offline changes
 
-The app queues edits in IndexedDB and compares the saved base revision with the server revision. Deleted products leave a marker. If two devices edit the same item, choose **Use this device** or **Use shared** to resolve the conflict. Matching products on a new device are deduplicated and the current draft is remapped. Historical prices remain unchanged.
+The app queues edits in IndexedDB and compares the saved base revision with the server revision. Deleted products leave a marker. If two devices edit the same item, choose **Use this device** or **Use shared** to resolve the conflict. When a second device joins, matching products merge. Drafts and saved formulas point to the shared product, while historical prices and descriptions stay intact. Reusing a formula picks up the current price.
+
+If a product changes while you are editing, the app waits for a pause before applying the update. An interrupted merge can resume offline after a restart. Finish merging before switching shelves. If a device rejoins with a product that another device deleted, review the conflict before restoring it.
 
 Requests carry up to 10 edits per batch. Downloads return at most 50 changed products per page. Automatic checks pause during interaction and retry after reconnecting. Use **Sync now** to drain pending edits while the app is open.
 

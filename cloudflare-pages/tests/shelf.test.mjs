@@ -12,7 +12,7 @@ async function setup(){
   const wrap=(sql,values=[])=>({bind:(...v)=>wrap(sql,v),run:async()=>({meta:{changes:Number(db.prepare(sql).run(...values).changes)}}),first:async()=>db.prepare(sql).get(...values),all:async()=>({results:db.prepare(sql).all(...values)})});
   const env={DB:{prepare:wrap,batch:async statements=>{db.exec('BEGIN');try{const result=[];for(const statement of statements)result.push(await statement.run());db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}}}};
   const call=async(key,path='',body)=>shelfAPI(new Request(host+'/api/shelf'+path,{method:body?'POST':'GET',headers:{authorization:'Bearer '+key,...(body?{origin:host,'content-type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})}),env);
-  return {db,call};
+  return {db,call,env};
 }
 test('Private shelf creation, custom categories and isolated cross-device retrieval',async()=>{
   const {db,call}=await setup();try{
@@ -89,4 +89,130 @@ test('Two independent devices sync offline edits, resolve conflicts and propagat
     await a.edit(()=>[]);await a.client.sync(true);await b.client.sync(true);assert.equal(b.get().length,0);
     assert.equal(Object.keys(b.client.meta.pending).length,0);
   }finally{db.close();globalThis.document=oldDocument;Object.defineProperty(globalThis,'navigator',{value:oldNavigator,configurable:true});}
+});
+
+function cachedShelf(products,items){
+  return {
+    token:token(),cursor:items.at(-1)?.revision||0,
+    remote:Object.fromEntries(items.map(item=>[item.id,item])),
+    pending:Object.fromEntries(products.map(p=>[p.id,{id:p.id,op:crypto.randomUUID(),base:0,original:null,product:p}])),
+    conflicts:{}
+  };
+}
+
+test('Rejoining with a deleted product needs an explicit decision even if an identical product exists',async()=>{
+  const {db,call}=await setup();
+  const oldDocument=globalThis.document,oldNavigator=globalThis.navigator;
+  globalThis.document={hidden:false};Object.defineProperty(globalThis,'navigator',{value:{onLine:true},configurable:true});
+  try{
+    const key=token(),stale=product(),copy=product();
+    await call(key,'/create',{});
+    const send=(p,base,value)=>call(key,'',{changes:[{id:p.id,op:crypto.randomUUID(),base,product:value}]});
+    const inserted=(await (await send(stale,0,stale)).json()).results[0];
+    await send(stale,inserted.revision,null);
+    await send(copy,0,copy);
+    let products=[stale],writes=0;
+    const client=new SharedShelf({
+      products:()=>products,apply:async next=>{products=next;},
+      storage:{save:async()=>{}},
+      fetcher:async(path,options)=>{
+        if(options.body)writes++;
+        return call(options.headers.authorization.slice(7),path.replace('/api/shelf',''),options.body?JSON.parse(options.body):undefined);
+      }
+    });
+    client.schedule=()=>{};
+    await client.connect(key);
+    assert.equal(writes,0);
+    assert.equal(client.conflicts.length,1);
+    assert.equal(client.conflicts[0].product,null);
+    assert.deepEqual(client.meta.pending[stale.id].product,stale);
+    await client.resolve(stale.id,false);
+    assert.equal(client.conflicts.length,0);
+    assert.equal(writes,0);
+    assert.deepEqual(products,[copy]);
+    assert.equal((await (await call(key)).json()).items.find(i=>i.id===stale.id).product,null);
+  }finally{db.close();globalThis.document=oldDocument;Object.defineProperty(globalThis,'navigator',{value:oldNavigator,configurable:true});}
+});
+
+test('Deferred ID merges survive an offline restart and block switching until committed',async()=>{
+  const local=product(),remote=product();
+  let saved,rows=[local.id],list=[local];
+  const storage={load:async()=>structuredClone(saved),save:async value=>{saved=structuredClone(value);}};
+  const first=new SharedShelf({storage,products:()=>list,apply:async()=>false});
+  first.meta=cachedShelf([local],[{id:remote.id,product:remote,revision:1}]);
+  await first.applyRemote();
+  assert.deepEqual(saved.deferredRemap,{[local.id]:remote.id});
+  await assert.rejects(first.disconnect(),/applying/);
+  await assert.rejects(first.connect(token()),/applying/);
+  const second=new SharedShelf({
+    storage,products:()=>list,fetcher:async()=>assert.fail('Offline recovery cannot use the network'),
+    apply:async(incoming,remap)=>{
+      rows=rows.map(key=>remap[key]||key);
+      list=incoming;
+    }
+  });
+  second.schedule=()=>{};
+  await second.init();
+  assert.deepEqual(rows,[remote.id]);
+  assert.deepEqual(list,[remote]);
+  assert.equal(saved.deferredRemap,undefined);
+  await second.disconnect();
+  await second.applyRemote(); // A stale timer may fire after disconnect.
+  assert.equal(saved,null);
+  assert.deepEqual(list,[remote]);
+});
+
+test('An edit before a deferred merge uses the shared ID and protects a concurrently changed price',async()=>{
+  const local=product(),remote=product();
+  let list=[local];
+  const client=new SharedShelf({products:()=>list,apply:async()=>false,storage:{save:async()=>{}}});
+  client.schedule=()=>{};
+  client.meta=cachedShelf(list,[{id:remote.id,product:remote,revision:1}]);
+  await client.applyRemote();
+  reconcile(client.meta,{id:remote.id,product:{...remote,price:20},revision:2});
+  list=[{...local,price:18}];
+  await client.changed([local]);
+  assert.deepEqual(Object.keys(client.meta.pending),[remote.id]);
+  assert.deepEqual(client.meta.pending[remote.id].product,{...remote,price:18});
+  assert.equal(client.conflicts[0].product.price,20);
+  reconcile(client.meta,{id:remote.id,product:remote,revision:1});
+  assert.equal(client.conflicts[0].product.price,20);
+  assert.equal(client.meta.remote[remote.id].revision,2);
+});
+
+test('A thousand matching products are merged with a single pass over remote names',async()=>{
+  let reads=0;
+  const incoming=Array.from({length:1000},(_,index)=>{
+    const name='Shade '+index;
+    const p={...product(),get name(){reads++;return name;}};
+    return {id:p.id,product:p,revision:index+1};
+  });
+  const local=incoming.map(({product:p},index)=>({...product(),name:'Shade '+index}));
+  const client=new SharedShelf({products:()=>local,apply:async(next,remap)=>{
+    assert.equal(next.length,incoming.length);
+    assert.equal(Object.keys(remap).length,local.length);
+    for(let index=0;index<local.length;index++)assert.equal(remap[local[index].id],incoming[index].id);
+  }});
+  client.meta=cachedShelf(local,incoming);
+  await client.applyRemote();
+  assert.ok(reads<=incoming.length*3,'Remote fields should be read a bounded number of times per product');
+  assert.deepEqual(client.meta.pending,{});
+});
+
+test('A later write between commit and read cannot be acknowledged as our own price',async()=>{
+  const {db,call,env}=await setup();
+  try{
+    const key=token(),p=product();
+    await call(key,'/create',{});
+    const batch=env.DB.batch;
+    env.DB.batch=async statements=>{
+      const results=await batch(statements);
+      db.prepare('UPDATE shared_products SET data=?, revision=revision+1 WHERE id=?')
+        .run(JSON.stringify({...p,price:16}),p.id);
+      return results;
+    };
+    const result=await (await call(key,'',{changes:[{id:p.id,op:crypto.randomUUID(),base:0,product:p}]})).json();
+    assert.equal(result.results[0].conflict,true);
+    assert.equal(result.results[0].product.price,16);
+  }finally{db.close();}
 });

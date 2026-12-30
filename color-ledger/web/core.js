@@ -1,4 +1,4 @@
-export const VERSION = '1.4.0';
+export const VERSION = '1.5.0';
 export const units = {
   g: { label: 'g', dimension: 'weight', factor: 1 },
   oz: { label: 'oz (weight)', dimension: 'weight', factor: 28.349523125 },
@@ -7,7 +7,8 @@ export const units = {
 };
 export const kinds = ['Color', 'Developer', 'Bleach', 'Other'];
 export const uid = () => crypto.randomUUID();
-export const money = value => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(value);
+const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+export const money = value => dollars.format(value);
 export const rounded = value => Math.round((value + Number.EPSILON) * 100) / 100;
 export function number(value) {
   const text = String(value).trim().replace(',', '.');

@@ -6,20 +6,20 @@ import {SharedShelf,filteredProducts,fingerprint} from './shelf.js';
 const $ = selector => document.querySelector(selector);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let state, tab, blocked = false, persistFailed = false, pendingWrites = Promise.resolve(), syncing = false, syncText = '', offlineReady = false;
-let toastTimer;
+let toastTimer, shelfApplyTimer, notesOpen=false;
 let draftTimer, syncTimer, lastActivity = Date.now(), lastPrepared = null;
 let historyLimit = 50, historyQuery = '';
-let sharedShelf,productQuery='',productCategory='all',productLimit=50,pickerRow=null,pickerQuery='',pickerCategory='all';
+let sharedShelf,productQuery='',productCategory='all',productLimit=50,pickerRow=null,pickerQuery='',pickerCategory='all',pickerLimit=50;
 function categoryOptions(selected='all') {
   const tags=[...new Set(state.products.map(p=>p.category).filter(Boolean))].sort();
   return '<option value="all">All categories</option>'+kinds.map(k=>`<option value="kind:${k}" ${selected==='kind:'+k?'selected':''}>${k}</option>`).join('')+tags.map(tag=>`<option value="tag:${esc(tag)}" ${selected==='tag:'+tag?'selected':''}>${esc(tag)}</option>`).join('');
 }
 function openPicker(row=null){
-  pickerRow=row;pickerQuery='';pickerCategory='all';
-  const dialog=$('#picker-dialog');dialog.innerHTML=`<div class="dialog-head"><h2 id="picker-title">Choose product</h2><button class="icon-btn" data-action="close-picker" aria-label="Close product picker">×</button></div><label for="picker-search">Search products</label><input id="picker-search" type="search" placeholder="Name or category"><label for="picker-category" style="margin-top:12px">Category</label><select id="picker-category">${categoryOptions()}</select><div id="picker-results" class="picker-results"></div><button class="btn secondary full" data-action="picker-new">＋ New product</button>`;
-  updatePicker();dialog.showModal();$('#picker-search').focus();
+  pickerRow=row;pickerQuery='';pickerCategory='all';pickerLimit=50;
+  const dialog=$('#picker-dialog');dialog.innerHTML=`<div class="dialog-head"><h2 id="picker-title">Choose product</h2><button class="icon-btn" data-action="close-picker" aria-label="Close product picker">×</button></div><label for="picker-search">Search products</label><input id="picker-search" type="search" autocomplete="off" placeholder="Name or category"><label for="picker-category" style="margin-top:12px">Category</label><select id="picker-category">${categoryOptions()}</select><div id="picker-results" class="picker-results"></div><button class="btn secondary full" data-action="picker-new">＋ New product</button>`;
+  updatePicker();dialog.showModal();if (!window.matchMedia?.('(pointer: coarse)').matches) $('#picker-search').focus();
 }
-function updatePicker(){const found=filteredProducts(state.products,pickerQuery,pickerCategory);$('#picker-results').innerHTML=found.slice(0,50).map(p=>`<button class="picker-item" data-action="choose-product" data-id="${p.id}"><span><strong>${esc(p.name)}</strong><small>${esc(p.category||p.kind)}</small></span><span>${money(p.price)}<small>${p.size} ${units[p.unit].label}</small></span></button>`).join('')||'<p class="empty">No products found.</p>';if(found.length>50)$('#picker-results').insertAdjacentHTML('beforeend','<p class="small">Search or choose a category to narrow the list.</p>');}
+function updatePicker(append=false){const found=filteredProducts(state.products,pickerQuery,pickerCategory);$('#picker-results').innerHTML=found.slice(0,pickerLimit).map(p=>`<button class="picker-item" data-action="choose-product" data-id="${p.id}"><span><strong>${esc(p.name)}</strong><small>${esc(p.category||p.kind)}</small></span><span>${money(p.price)}<small>${p.size} ${units[p.unit].label}</small></span></button>`).join('')||'<p class="empty">No products found.</p>';if(found.length>pickerLimit)$('#picker-results').insertAdjacentHTML('beforeend','<button class="btn secondary full" data-action="more-picker">Show more</button>');if(append)$('#picker-results').querySelectorAll('.picker-item')[pickerLimit-50]?.focus();else $('#picker-results').scrollTop=0;}
 function scheduleDraft() { clearTimeout(draftTimer); draftTimer = setTimeout(flushDraft, 300); }
 function flushDraft() {
   clearTimeout(draftTimer); draftTimer = null;
@@ -65,50 +65,117 @@ function field(label, name, value = '', placeholder = '', extra = '') {
 function unitOptions(selected, dimension) {
   return Object.entries(units).filter(([,u]) => !dimension || u.dimension === dimension).map(([key,u]) => `<option value="${key}" ${selected === key ? 'selected' : ''}>${u.label}</option>`).join('');
 }
+function shortUnit(unit) {
+  return { oz:'oz', g:'g', ml:'mL', floz:'fl oz' }[unit];
+}
 function rowHTML(row, index) {
   const p=state.products.find(p=>p.id===row.product);
-  return `<div class="mix-row" data-row="${row.id}"><div class="row-title"><button class="product-picker" data-action="pick-product" data-id="${row.id}" aria-label="Choose product ${index+1}">${p?esc(p.name):'Choose product'} <span>⌄</span></button><button class="icon-btn" data-action="remove-row" data-id="${row.id}" aria-label="Remove product row ${index+1}">×</button></div><div class="row-bottom"><div><label for="amount-${row.id}">Amount used</label><input id="amount-${row.id}" data-row-field="amount" value="${esc(row.amount)}" inputmode="decimal" placeholder="0.00" maxlength="30" autocomplete="off"></div><div><label for="unit-${row.id}">Unit</label><select id="unit-${row.id}" data-row-field="unit">${unitOptions(row.unit,p?units[p.unit].dimension:'weight')}</select></div><div class="row-cost" data-row-cost="${row.id}">—</div></div>${p?`<p class="small">${money(p.price)} / ${p.size} ${units[p.unit].label}${p.category?' · '+esc(p.category):''}</p>`:''}</div>`;
+  const name=p?.name||'Choose product', label=esc(name), dimension=units[p?.unit||row.unit].dimension;
+  const options=Object.keys(units).filter(key=>units[key].dimension===dimension)
+    .map(key=>`<option value="${key}" ${row.unit===key?'selected':''}>${shortUnit(key)}</option>`).join('');
+  return `<div class="mix-row" data-row="${row.id}">
+    <div class="row-title">
+      <button class="product-picker" data-action="pick-product" data-id="${row.id}" aria-label="Change product ${index+1}, ${label}" aria-haspopup="dialog">
+        <span>${label}</span>${icon('down')}
+      </button>
+      <button class="remove-item" data-action="remove-row" data-id="${row.id}" aria-label="Remove ${label}">${icon('close')}</button>
+    </div>
+    <div class="row-bottom">
+      <div class="quantity">
+        <input id="amount-${row.id}" data-row-field="amount" value="${esc(row.amount)}" aria-label="Amount used for ${label}" inputmode="decimal" enterkeyhint="done" placeholder="Amount" maxlength="30" autocomplete="off">
+        <div class="unit-wrap"><select id="unit-${row.id}" data-row-field="unit" aria-label="${dimension==='weight'?'Weight':'Volume'} unit for ${label}">${options}</select>${icon('down')}</div>
+      </div>
+      <output for="amount-${row.id} unit-${row.id}" class="row-cost" data-row-cost="${row.id}" aria-label="Cost of ${label}">—</output>
+    </div>
+  </div>`;
+}
+function icon(name) {
+  const paths={
+    down:'M6 9l6 6 6-6',close:'M6 6l12 12M6 18L18 6',plus:'M5 12h14M12 5v14',
+    reset:'M3 10a9 9 0 1 1 2 8M3 4v6h6',
+    bookmark:'M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1Z',
+    note:'M5 3h11l3 3v15H5zM9 10h6M9 14h6'
+  };
+  return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
 }
 function calculator() {
   const d=state.draft;
-  return `<div class="page-head simple-head"><h1>Calculator</h1></div><div class="calculator-layout">
-    <section class="card"><div class="card-top"><h2>Products used</h2></div>
-      <div id="mix-rows">${d.rows.map(rowHTML).join('')||'<div class="empty compact-empty">Add a product to start.</div>'}</div>
-      <div class="product-buttons"><button class="btn secondary" data-action="add-row">＋ Add product</button><button class="btn secondary" data-action="create-product-in-mix">＋ New product</button></div>
-    </section>
-    <section class="card service-card">${field('Service amount ($)','charge',d.charge,'0.00','inputmode="decimal" maxlength="30" data-draft="charge"')}</section>
-    <section class="card summary"><div class="product-total-row"><span>Product cost</span><strong id="total">${money(0)}</strong></div><div id="breakdown" hidden></div><div id="charge-summary"></div><p id="mix-message" class="estimate"></p><button class="btn full" data-action="save-record" ${blocked?'disabled':''}>Save report</button></section>
-    <details class="card optional-details"><summary>Client &amp; notes <span>Optional</span></summary><div class="optional-body"><div class="fields">${field('Client','client',d.client,'Name','maxlength="150" data-draft="client"')}${field('Service','service',d.service,'e.g. Root touch-up','maxlength="150" data-draft="service"')}</div><label for="notes">Notes</label><textarea id="notes" data-draft="notes" maxlength="5000" placeholder="Formula or reminder">${esc(d.notes)}</textarea></div></details>
-    <button class="btn link full" data-action="clear-draft">New calculation</button>
-  </div>`;
+  return `<div class="calc-head"><h1>Calculator</h1>
+      <button class="reset-mix" data-action="clear-draft">${icon('reset')} Reset</button>
+    </div>
+    <div class="calculator-layout">
+      <section class="card mix-products">
+        <div class="mix-header"><h2>Products used</h2>
+          <button class="new-item" data-action="create-product-in-mix" aria-haspopup="dialog">${icon('plus')} New product</button>
+        </div>
+        <div id="mix-rows">${d.rows.map(rowHTML).join('')}</div>
+        <button class="add-item" data-action="add-row" aria-haspopup="dialog">${icon('plus')} ${d.rows.length?'Add product':'Choose product'}</button>
+        <div class="product-total-row"><span id="cost-label">Product cost</span><strong id="total" aria-live="polite">${money(0)}</strong></div>
+        <p id="mix-message" class="input-hint" role="status"></p>
+      </section>
+      <div class="calc-pricing">
+        <section class="card service-card">
+          <div class="service-line">
+            <label for="charge">Service price <small>Optional</small></label>
+            <div class="dollar-input"><span aria-hidden="true">$</span><input id="charge" value="${esc(d.charge)}" placeholder="0.00" inputmode="decimal" enterkeyhint="done" maxlength="30" autocomplete="off" data-draft="charge" aria-label="Service price in dollars" aria-describedby="charge-error"></div>
+          </div>
+          <p id="charge-error" class="input-hint" role="status"></p>
+          <div id="charge-summary" aria-live="polite" aria-atomic="true"></div>
+        </section>
+        <div class="report-actions">
+        <details class="card optional-details"${notesOpen?' open':''}><summary>${icon('note')} Client &amp; notes ${icon('down')}</summary><div class="optional-body"><div class="fields">${field('Client','client',d.client,'Name','maxlength="150" data-draft="client"')}${field('Service','service',d.service,'Root touch-up','maxlength="150" data-draft="service"')}</div><label for="notes">Notes</label><textarea id="notes" data-draft="notes" maxlength="5000" placeholder="Formula or reminder">${esc(d.notes)}</textarea></div></details>
+        <button class="btn full save-report" data-action="save-record" disabled>${icon('bookmark')} Save report</button>
+        </div>
+      </div>
+    </div>`;
 }
 function updateTotals() {
   if (tab !== 'mix') return;
-  let total = 0, complete = !!state.draft.rows.length;
-  const breakdown = [];
+  let total=0, complete=!!state.draft.rows.length, invalidAmount=false;
   for (const row of state.draft.rows) {
-    const el = document.querySelector(`[data-row-cost="${row.id}"]`), p = state.products.find(p => p.id === row.product);
+    const output=$(`[data-row-cost="${row.id}"]`), input=$('#amount-'+row.id);
+    const product=state.products.find(p=>p.id===row.product);
     try {
-      if (!p || !row.amount.trim() || number(row.amount) <= 0) throw new Error();
-      const amount = cost(p,row.amount,row.unit); total += amount;
-      el.innerHTML = `${money(amount)}`;
-      breakdown.push(`<div class="summary-line"><span>${esc(p.name)}</span><strong>${money(amount)}</strong></div>`);
-    } catch { complete = false; if (el) el.innerHTML = '—'; }
+      if (!product || number(row.amount)<=0) throw new Error();
+      const amount=cost(product,row.amount,row.unit);
+      total+=amount;
+      output.textContent=money(amount);
+      input.removeAttribute('aria-invalid');
+    } catch {
+      complete=false;
+      output.textContent='—';
+      if (row.amount.trim()) {
+        invalidAmount=true;
+        input.setAttribute('aria-invalid','true');
+      } else input.removeAttribute('aria-invalid');
+    }
   }
-  $('#total').textContent = money(rounded(total));
-  $('#breakdown').innerHTML = breakdown.join('');
-  $('#mix-message').textContent = complete ? '' : state.draft.rows.length ? 'Enter the amount used for each product.' : '';
-  $('#charge-summary').innerHTML = '';
-  if (state.draft.charge.trim()) {
-    try {
-      const quote=pricingTotals(total,state.draft.charge);
-      $('#charge-summary').innerHTML=pricingReport(quote,complete);
-    } catch { $('#charge-summary').innerHTML = '<p class="estimate">Enter a valid service price.</p>'; }
-  }else $('#charge-summary').innerHTML='<p class="small">Enter your service amount above to see both prices.</p>';
+  const unfinished=state.draft.rows.length>0&&!complete;
+  $('#total').textContent=unfinished?'—':money(rounded(total));
+  $('#mix-message').textContent=invalidAmount?'Check the amount. Use a number above zero.':unfinished?'Enter an amount for each product.':'';
+  let quote;
+  try {
+    quote=pricingTotals(total,state.draft.charge);
+    $('#charge-error').textContent=quote.service!==null&&!state.draft.rows.length?'Choose a product to compare prices.':'';
+    $('#charge').removeAttribute('aria-invalid');
+  } catch {
+    $('#charge').setAttribute('aria-invalid','true');
+    $('#charge-error').textContent='Enter a service price of $0 or more.';
+  }
+  const summary=$('#charge-summary');
+  summary.innerHTML=complete&&quote?.service!=null?pricingReport(quote):'';
+  $('[data-action="save-record"]').disabled=blocked||!complete||!quote;
+  $('[data-action="clear-draft"]').disabled=!state.draft.rows.length&&!['client','service','notes','charge'].some(k=>state.draft[k]);
 }
-function pricingReport(quote,complete=true) {
-  if(quote.service===null)return '<p class="small">Enter a service amount to see your prices.</p>';
-  return `<div class="price-options"><section class="pricing-option"><h3>Service + products</h3><div class="quote-total" data-quote="separate">${complete?money(quote.separate):'—'}</div><div class="quote-caption">Charge the client</div></section><section class="pricing-option"><h3>Products included</h3><div class="quote-total" data-quote="included">${money(quote.included)}</div><div class="quote-caption">Charge the client</div><div class="remaining-line">After products <strong data-quote="remaining">${complete?money(quote.afterMaterials):'—'}</strong></div></section></div><p class="pricing-footnote">Before other expenses.</p>`;
+function pricingReport(quote) {
+  const large=quote.separate>=10000||quote.products>=10000;
+  return `<table class="price-options${large?' large-values':''}" aria-label="Client prices and amounts left after product costs">
+    <thead><tr><th scope="col">Pricing</th><th scope="col">Client pays</th><th scope="col">After products</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Service + products</th><td data-quote="separate">${money(quote.separate)}</td><td data-quote="service">${money(quote.service)}</td></tr>
+      <tr><th scope="row">Products included</th><td data-quote="included">${money(quote.included)}</td><td data-quote="remaining" class="${quote.afterMaterials<0?'loss':''}">${money(quote.afterMaterials)}</td></tr>
+    </tbody>
+  </table>`;
 }
 function shelfPanel(){
   const connected=sharedShelf?.connected;
@@ -149,7 +216,9 @@ function settings() {
 }
 function render() {
   if (!state) return;
+  if (tab==='mix') notesOpen=!!$('.optional-details')?.hasAttribute('open') && !!(state.draft.rows.length||state.draft.client||state.draft.service||state.draft.charge||state.draft.notes);
   tab = ['mix','products','history','settings'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'mix';
+  $('#app').classList.toggle('calc-page',tab==='mix');
   $('#app').innerHTML = (blocked ? '<div class="banner storage-error">Saved data could not be read and has been preserved. Saving is disabled. Use Settings to restore a valid backup. Do not clear website data.</div>' : '')+
     (persistFailed ? '<div class="banner storage-error">Saving failed. Export a backup in Settings before closing this app.</div>' : '')+
     ({ mix:calculator, products, history, settings }[tab])();
@@ -193,7 +262,7 @@ function editProduct(id, {useInMix=false,rowID=null}={}) {
       const queued=sharedShelf?.changed(beforeProducts);
       const saved = await persist();await queued; dialog.close(); render();
       if(addedRow)document.querySelector(`#amount-${addedRow.id}`)?.focus();
-      toast(saved ? (useInMix?'Product saved to your shelf and added to this calculation.':'Product saved.') : 'Product updated in memory. Export a backup.');
+      toast(saved ? (useInMix?'Product added.':'Product saved.') : 'Product updated in memory. Export a backup.');
     } catch(e) { $('#product-error').textContent = e.message; }
   };
   dialog.showModal();
@@ -247,6 +316,10 @@ function scheduleSync() {
   else wait=Math.max(SYNC_LIMITS.idleMs-(now-lastActivity), budget.next-now, 1000);
   syncTimer=setTimeout(()=>sync(),wait);
 }
+document.addEventListener('keydown',e=>{
+  if (e.key!=='Enter'||e.isComposing||!e.target.matches?.('[data-row-field="amount"], #charge'))return;
+  e.preventDefault();e.target.blur();
+});
 function noteActivity() { lastActivity=Date.now(); if (state && !syncing) scheduleSync(); }
 document.addEventListener('pointerdown',noteActivity,{passive:true});
 document.addEventListener('keydown',noteActivity,{passive:true});
@@ -272,7 +345,7 @@ const actions = {
   'save-record': async () => {
     const savedRecord=record(state); const previousDraft=structuredClone(state.draft);
     state.records.unshift(savedRecord); state.draft=fresh().draft;
-    if(await persist()) { render(); toast('Calculation saved to history.'); }
+    if(await persist()) { render(); toast('Saved to History.'); }
     else { state.records=state.records.filter(r=>r.id!==savedRecord.id); state.draft=previousDraft; render(); }
   },
   'new-product': () => editProduct(), 'edit-product': editProduct,
@@ -288,8 +361,9 @@ const actions = {
   'export-backup': downloadBackup, 'import-backup': () => $('#import-file').click(),
   'preview-summary': async () => { const payload=preparePayload(await cooperativeReport(state,{canRun:()=>!document.hidden})); lastPrepared=payload; $('#report-preview').textContent=JSON.stringify(JSON.parse(payload.body),null,2); },
   'more-history': () => { historyLimit+=50; $('#record-list').innerHTML=historyRecords(); },
+  'more-picker': ()=>{pickerLimit+=50;updatePicker(true);},
   'more-products': ()=>{productLimit+=50;$('#product-list').innerHTML=productCards();},
-  'create-shelf': async()=>{await sharedShelf.create();render();toast('Shared shelf created. Copy its link to connect another device.');},
+  'create-shelf': async()=>{await sharedShelf.create();render();$('.shelf-panel')?.setAttribute('open','');toast('Shared shelf created. Copy its link to connect another device.');},
   'join-shelf': async()=>{await sharedShelf.connect(shelfToken($('#shelf-code').value));render();toast('Shared shelf connected.');},
   'copy-shelf': async()=>{try{await navigator.clipboard.writeText(sharedShelf.link);toast('Shared link copied.');}catch{toast('Open Show link to copy it manually.');}},
   'shelf-sync': ()=>sharedShelf.flush(),
@@ -302,11 +376,15 @@ document.addEventListener('click',e=>{const button=e.target.closest('[data-actio
 document.addEventListener('input',e=>{
   if(!state || blocked)return;
   const el=e.target;
-  if(el.dataset.draft){state.draft[el.dataset.draft]=el.value;scheduleDraft();updateTotals();}
+  if(el.dataset.draft){
+    state.draft[el.dataset.draft]=el.value;scheduleDraft();
+    if(el.dataset.draft==='charge')updateTotals();
+    else $('[data-action="clear-draft"]').disabled=!state.draft.rows.length&&!['client','service','notes','charge'].some(k=>state.draft[k]);
+  }
   if(el.dataset.rowField==='amount'){state.draft.rows.find(r=>r.id===el.closest('[data-row]').dataset.row).amount=el.value;scheduleDraft();updateTotals();}
   if(el.id==='history-search'){historyQuery=el.value;historyLimit=50;$('#record-list').innerHTML=historyRecords();}
   if(el.id==='product-search'){productQuery=el.value;productLimit=50;$('#product-list').innerHTML=productCards();}
-  if(el.id==='picker-search'){pickerQuery=el.value;updatePicker();}
+  if(el.id==='picker-search'){pickerQuery=el.value;pickerLimit=50;updatePicker();}
 });
 document.addEventListener('change',e=>{
   if(!state||blocked)return;
@@ -319,7 +397,7 @@ document.addEventListener('change',e=>{
   }
   if(el.id==='sync-enabled'){state.sync.enabled=el.checked;persist();render();scheduleSync();}
   if(el.id==='product-category'){productCategory=el.value;productLimit=50;$('#product-list').innerHTML=productCards();}
-  if(el.id==='picker-category'){pickerCategory=el.value;updatePicker();}
+  if(el.id==='picker-category'){pickerCategory=el.value;pickerLimit=50;updatePicker();}
 });
 $('#import-file').addEventListener('change',async e=>{
   const file=e.target.files[0];e.target.value='';if(!file)return;
@@ -345,7 +423,7 @@ async function setupOffline(){
   try{
     if(!('serviceWorker'in navigator))return;
     await navigator.serviceWorker.register('/sw.js');await navigator.serviceWorker.ready;
-    const cache=await caches.open('color-ledger-v2');offlineReady=!!(await cache.match('/offline.html'));
+    const cache=await caches.open('color-ledger-v3');offlineReady=!!(await cache.match('/offline.html'));
     status();if(tab==='settings')render();
     if(navigator.storage?.persist)await navigator.storage.persist();
   }catch{offlineReady=false;status();}
@@ -358,11 +436,30 @@ function shelfToken(value){try{const url=new URL(value);return new URLSearchPara
 function showShelfInvite(){const token=new URLSearchParams(location.hash.slice(1)).get('shelf');if(!token)return;confirmAction('Connect shared products?','This merges your products with this shared shelf. Anyone with the link can edit its products.','Connect',async()=>{await sharedShelf.connect(token);window.history.replaceState(null,'',location.pathname+location.search+'#products');render();toast('Shared products connected.');});}
 render();setupOffline();scheduleSync();
 sharedShelf=new SharedShelf({products:()=>state.products,idle:()=>Date.now()-lastActivity>=3000,apply:async(products,remap)=>{
-  const before=state.products;if(JSON.stringify(before)===JSON.stringify(products)&&!Object.keys(remap).length)return;
-  if(Date.now()-lastActivity<3000){setTimeout(()=>sharedShelf.applyRemote().catch(failure),3500);return false;}
+  const before=state.products;if(!persistFailed&&JSON.stringify(before)===JSON.stringify(products)&&!Object.keys(remap).length)return;
+  clearTimeout(shelfApplyTimer);
+  if(blocked)return false;
+  if(Date.now()-lastActivity<3000||document.querySelector('dialog[open]')||document.activeElement?.matches?.('input,select,textarea')){
+    shelfApplyTimer=setTimeout(()=>sharedShelf.applyRemote().catch(failure),3500);
+    return false;
+  }
   const ids=new Set(products.map(p=>p.id));let affected=false;
-  for(const row of state.draft.rows){if(remap[row.product])row.product=remap[row.product];const old=before.find(p=>p.id===row.product),p=products.find(p=>p.id===row.product);if(old&&p&&fingerprint(old)!==fingerprint(p))affected=true;if(p&&units[row.unit].dimension!==units[p.unit].dimension){row.unit=p.unit;row.amount='';affected=true;}}
+  for(const row of state.draft.rows){
+    const old=before.find(p=>p.id===row.product);
+    if(remap[row.product])row.product=remap[row.product];
+    const p=products.find(p=>p.id===row.product);
+    if(old&&p&&fingerprint(old)!==fingerprint(p))affected=true;
+    if(p&&units[row.unit].dimension!==units[p.unit].dimension){row.unit=p.unit;row.amount='';affected=true;}
+  }
   const previousCount=state.draft.rows.length;state.draft.rows=state.draft.rows.filter(r=>!r.product||ids.has(r.product));affected=affected||previousCount!==state.draft.rows.length;
-  state.products=products;await persist();if(!document.querySelector('dialog[open]'))render();if(affected)toast('Shared products updated. Check your calculation.');
+  // Reuse the merged product on the next visit without repricing past services.
+  if(Object.keys(remap).length) for(const report of state.records)for(const line of report.lines){
+    if(remap[line.productID])line.productID=remap[line.productID];
+  }
+  state.products=products;
+  const ok=await persist();
+  if(!document.querySelector('dialog[open]'))render();
+  if(!ok)return false;
+  if(affected)toast('Products updated. Check your calculation.');
 },notify:()=>{if(tab==='products'&&!document.querySelector('dialog[open]')){const active=document.activeElement;if(active&&['INPUT','TEXTAREA','SELECT'].includes(active.tagName))return;const open=document.querySelector('.shelf-panel')?.hasAttribute('open');render();if(open)document.querySelector('.shelf-panel')?.setAttribute('open','');}}});
 sharedShelf.init().then(()=>{showShelfInvite();if(tab==='products')render();if(sharedShelf.connected&&!location.hash.startsWith('#shelf='))sharedShelf.sync();}).catch(()=>toast('Shared shelf storage is unavailable. Your local products are unchanged.'));

@@ -6,7 +6,7 @@ const integer = value => Number.isSafeInteger(value) && value>=0 && value<=1e9;
 const exactKeys=(object,keys)=>object && typeof object==='object' && !Array.isArray(object) && Object.keys(object).sort().join(',')===[...keys].sort().join(',');
 export function validateReport(report) {
   if(!exactKeys(report,['version','appVersion','installation','day','periodDays','calculations','materialCost','productCount','usage','interactions']) ||
-     report.version!==1 || !['1.0.0','1.1.0','1.2.0','1.3.0','1.4.0'].includes(report.appVersion) || !uuid(report.installation) ||
+    report.version!==1 || !['1.0.0','1.1.0','1.2.0','1.3.0','1.4.0','1.5.0'].includes(report.appVersion) || !uuid(report.installation) ||
      typeof report.day!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(report.day) ||
      !Number.isFinite(Date.parse(report.day)) || new Date(report.day).toISOString().slice(0,10)!==report.day ||
      report.periodDays!==30 || !integer(report.calculations) || !nonnegative(report.materialCost) || !integer(report.productCount) ||
